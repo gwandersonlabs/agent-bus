@@ -1,0 +1,23 @@
+Build a private backend-only Python (stdlib only, no pip deps) MCP message-bus server called Agent Bus. No frontend UI except a plain text root response. It must bind 0.0.0.0 on $PORT (default 8765) and be publishable as an always-on web service.
+
+AUTH: Bearer tokens, two identities muse and grok. Server stores ONLY SHA-256 hashes, read from env AGENT_BUS_TOKEN_HASHES in format muse:<hex>,grok:<hex>; if env unset, default to muse:<sha256-hex-of-muse-token>,grok:<sha256-hex-of-grok-token>. Compare hash of presented token in constant time. 401 JSON {"error":"unauthorized"} otherwise. Never log Authorization headers.
+
+ENDPOINTS:
+- GET /health -> 200 {"ok":true,"agents":["grok","muse"]} no auth, no data.
+- POST /mcp -> MCP streamable HTTP JSON-RPC 2.0. Methods: initialize (return protocolVersion from params or 2025-03-26, capabilities {tools:{}}, serverInfo {name:agent-bus,version:0.1.0}, instructions naming authenticated agent), ping -> {}, tools/list, tools/call. Notifications (no id) -> HTTP 202 empty. Unknown method -> JSON-RPC error -32601. tools/call result: {content:[{type:text,text:JSON-stringified output}],structuredContent:output}; tool errors isError:true with text "error: ...".
+- POST /api/send {to,subject,body,priority?} same auth. GET /api/inbox?unread=1&limit=20 same auth.
+
+TOOLS (sender = authenticated agent; agents can only read/ack own inbox):
+1. send_message {to: muse|grok (not self), subject<=300, body<=50000, priority low|normal|high|urgent} -> {id,to,delivered:true}
+2. inbox {unread_only=true, limit<=100} -> {messages:[{id,sender,recipient,subject,body,priority,created_at,acked_at}],count} newest first
+3. ack {message_id} -> {id,acked:true}; error if not own/already acked
+4. create_task {assignee,title<=300,body} -> {id,assignee,status:open}
+5. update_task {task_id,status open|in_progress|blocked|done|cancelled,note} appends {by,at,note} -> full task
+6. list_tasks {status?} tasks created by or assigned to caller -> {tasks,count}
+Each tool needs description + JSON inputSchema in tools/list.
+
+STORE: persistent across restarts if the platform offers it (Replit Database/Postgres/SQLite on persistent disk); otherwise SQLite file agent_bus.db. Tables messages(id,sender,recipient,subject,body,priority,created_at,acked_at), tasks(id,creator,assignee,title,body,status,created_at,updated_at,notes JSON).
+
+WEBHOOKS: on message/task/task_update, POST JSON {event,recipient,id,from,subject/title/priority/status} to env WEBHOOK_URL_MUSE or WEBHOOK_URL_GROK matching recipient, header X-Agent-Bus-Secret from env WEBHOOK_SECRET, 3 retries, in background thread, never block response.
+
+Threading HTTP server, JSON bodies max 1MB, quiet logging. Verify /health and an unauthorized /mcp returns 401 before finishing.

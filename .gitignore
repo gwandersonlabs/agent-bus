@@ -1,0 +1,9 @@
+.env
+*.db
+tokens.json
+token-hashes.json
+*-token-once.txt
+__pycache__/
+*.pyc
+.venv/
+node_modules/
